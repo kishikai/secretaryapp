@@ -13,6 +13,7 @@ from pydantic import ValidationError
 
 from app.auth import LoginRateLimiter, require_admin, require_ingest
 from app.auth_api import router as auth_router
+from app.body_limit import BodyLimitMiddleware
 from app.attendance_api import router as attendance_router
 from app.collector_api import router as collector_router
 from app.db import connect, init_db
@@ -30,6 +31,8 @@ from app.rules_api import router as rules_router
 DEFAULT_DB_PATH = os.environ.get("SECRETARY_DB_PATH", "data/secretary.db")
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 MULTIPART_OVERHEAD_BYTES = 64 * 1024
+# The import confirmation re-sends up to 5000 parsed rows as JSON, which can be several MB.
+MAX_IMPORT_CONFIRM_BYTES = 4 * MAX_UPLOAD_BYTES
 MAX_SEARCH_TOKENS = 20
 STATS_DAYS = 14
 DEFAULT_FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
@@ -79,6 +82,17 @@ def create_app(db_path: str = DEFAULT_DB_PATH, ocr_engine=None) -> FastAPI:
     # Added first, so it sits inside the security-headers middleware below and replayed
     # responses get the headers too. Bodies above the upload limit (plus multipart framing) skip it.
     app.add_middleware(IdempotencyMiddleware, max_body_bytes=MAX_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES)
+
+    # Outside the idempotency middleware (which buffers keyed POSTs itself) and inside the
+    # security headers, so 413 answers get the headers too.
+    app.add_middleware(
+        BodyLimitMiddleware,
+        path_limits={
+            "/ocr/screenshots": MAX_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES,
+            "/members/import/preview": MAX_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES,
+            "/members/import/confirm": MAX_IMPORT_CONFIRM_BYTES,
+        },
+    )
 
     @app.middleware("http")
     async def add_security_headers(request: Request, call_next):
