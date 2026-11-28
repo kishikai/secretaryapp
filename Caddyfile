@@ -1,5 +1,9 @@
 # A domain name gets an HTTPS certificate automatically. See docs/deploy.md.
 {$SITE_ADDRESS} {
 	encode gzip
+	# The app's largest body limit is 40 MB (member import confirmation); refuse anything bigger here.
+	request_body {
+		max_size 41MB
+	}
 	reverse_proxy app:8000
 }
